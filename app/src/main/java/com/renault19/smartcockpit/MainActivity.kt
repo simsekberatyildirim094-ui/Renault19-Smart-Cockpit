@@ -2,12 +2,22 @@ package com.renault19.smartcockpit
 
 import android.Manifest
 import android.content.Context
+import android.content.ComponentName
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.PlaybackState
+import android.provider.Settings
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.location.LocationListener
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -15,6 +25,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +52,17 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -54,6 +72,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +90,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -79,11 +106,37 @@ private val Background = Color(0xFF090A0C)
 private val Panel = Color(0xFF15171B)
 private val Muted = Color(0xFF9A9DA3)
 
+private data class MusicSnapshot(
+    val title: String = "Henüz müzik çalmıyor",
+    val artist: String = "YouTube Music'ten bir parça başlat",
+    val controller: MediaController? = null,
+    val isPlaying: Boolean = false,
+    val artwork: android.graphics.Bitmap? = null
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        hideSystemBars()
         setContent { CockpitTheme { CockpitScreen(this) } }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun hideSystemBars() {
+        window.decorView.systemUiVisibility = (
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            )
     }
 }
 
@@ -104,6 +157,10 @@ private fun CockpitScreen(context: Context) {
     var weatherIcon by remember { mutableStateOf("☀") }
     var weatherBusy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Hazır") }
+    var musicQuery by remember { mutableStateOf("") }
+    var musicSearchRequest by remember { mutableStateOf(0) }
+    var musicWebView by remember { mutableStateOf<WebView?>(null) }
+    var musicSnapshot by remember { mutableStateOf(MusicSnapshot()) }
     val scope = rememberCoroutineScope()
 
     val weatherPermission = rememberLauncherForActivityResult(
@@ -112,7 +169,7 @@ private fun CockpitScreen(context: Context) {
         if (result.values.any { it }) {
             scope.launch {
                 weatherBusy = true
-                val location = getLastLocation(context)
+                val location = getFreshLocation(context)
                 if (location != null) {
                     val weather = getWeather(location.latitude, location.longitude)
                     weatherText = weather.first
@@ -135,16 +192,21 @@ private fun CockpitScreen(context: Context) {
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull().orEmpty()
         val command = normalizeTurkish(spoken)
-        when (command) {
-            "oppo muzik" -> {
-                status = "YouTube Music açılıyor"
-                openYouTubeMusic(context)
+        when {
+            command == "oppo muzik" -> {
+                status = "YouTube Music arama alanı hazır"
+                musicQuery = ""
             }
-            "oppo rota" -> {
+            command.startsWith("oppo muzik ") -> {
+                musicQuery = spoken.replace(Regex("(?i)^oppo\\s+m[uü]zik\\s*"), "").trim()
+                musicSearchRequest++
+                status = "Müzik aranıyor: $musicQuery"
+            }
+            command == "oppo rota" -> {
                 status = "Google Maps açılıyor"
                 openMaps(context)
             }
-            "oppo arama" -> {
+            command == "oppo arama" -> {
                 status = "Telefon arama ekranı açılıyor"
                 context.startActivity(Intent(Intent.ACTION_DIAL))
             }
@@ -166,12 +228,27 @@ private fun CockpitScreen(context: Context) {
         catch (_: Exception) { status = "Bu cihazda ses tanıma hizmeti bulunamadı" }
     }
 
+    LaunchedEffect(musicSearchRequest) {
+        if (musicSearchRequest > 0) {
+            val target = musicWebView
+            if (target != null) target.loadUrl("https://music.youtube.com/search?q=${Uri.encode(musicQuery)}")
+            else status = "Müzik arama ekranı hazırlanıyor; tekrar ara"
+        }
+    }
+
+    LaunchedEffect(context) {
+        while (true) {
+            musicSnapshot = readActiveMusicSession(context)
+            delay(1200)
+        }
+    }
+
     LaunchedEffect(Unit) {
         val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (fine || coarse) {
             weatherBusy = true
-            val location = getLastLocation(context)
+            val location = getFreshLocation(context)
             if (location != null) {
                 val weather = getWeather(location.latitude, location.longitude)
                 weatherText = weather.first
@@ -216,21 +293,86 @@ private fun CockpitScreen(context: Context) {
                 }
 
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(0.92f).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(Panel).border(1.dp, AmberDark, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Column(
+                        Modifier.weight(0.92f).fillMaxHeight().clip(RoundedCornerShape(18.dp))
+                            .background(Panel).border(1.dp, AmberDark, RoundedCornerShape(18.dp)).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Amber, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("YouTube Music", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Amber, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("YOUTUBE MUSIC", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text("KOKPİT İÇİ", color = Amber, fontSize = 9.sp)
                         }
-                        Column {
-                            Text("Müziğin burada başlayacak", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Text("YouTube Music uygulamasını açarak şarkılarını dinle.", color = Muted, fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            TextField(
+                                value = musicQuery,
+                                onValueChange = { musicQuery = it },
+                                modifier = Modifier.weight(1f).height(52.dp),
+                                singleLine = true,
+                                placeholder = { Text("Şarkı veya sanatçı ara", fontSize = 11.sp) },
+                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color(0xFF202329), unfocusedContainerColor = Color(0xFF202329),
+                                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                                    focusedIndicatorColor = Amber, unfocusedIndicatorColor = Color.Transparent,
+                                    cursorColor = Amber
+                                )
+                            )
+                            Button(
+                                onClick = {
+                                    if (musicQuery.isNotBlank()) {
+                                        musicWebView?.loadUrl("https://music.youtube.com/search?q=${Uri.encode(musicQuery)}")
+                                        status = "YouTube Music'te aranıyor: $musicQuery"
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color.Black),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Icon(Icons.Default.Search, contentDescription = "Ara", modifier = Modifier.size(18.dp)) }
                         }
-                        Button(onClick = { openYouTubeMusic(context) }, colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color.Black), modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(7.dp))
-                            Text("YOUTUBE MUSIC AÇ", fontWeight = FontWeight.Bold)
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.mediaPlaybackRequiresUserGesture = true
+                                    settings.userAgentString = settings.userAgentString + " Renault19Cockpit"
+                                    webViewClient = WebViewClient()
+                                    webChromeClient = WebChromeClient()
+                                    loadUrl("https://music.youtube.com/")
+                                    musicWebView = this
+                                }
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(9.dp)),
+                            update = { musicWebView = it }
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (musicSnapshot.artwork != null) {
+                                Image(bitmap = musicSnapshot.artwork.asImageBitmap(), contentDescription = "Albüm kapağı", modifier = Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)))
+                            } else {
+                                Box(Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF292D33)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = Amber)
+                                }
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(musicSnapshot.title, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(musicSnapshot.artist, color = Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButtonSmall(Icons.Default.SkipPrevious, "Önceki") { musicSnapshot.controller?.transportControls?.skipToPrevious() }
+                            IconButtonSmall(if (musicSnapshot.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Oynat / duraklat") {
+                                val controls = musicSnapshot.controller?.transportControls
+                                if (musicSnapshot.isPlaying) controls?.pause() else controls?.play()
+                            }
+                            IconButtonSmall(Icons.Default.SkipNext, "Sonraki") { musicSnapshot.controller?.transportControls?.skipToNext() }
                         }
+                        Button(
+                            onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberDark, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 3.dp)
+                        ) { Text("ŞARKI BİLGİSİ / KONTROLLER İÇİN İZİN", fontSize = 9.sp) }
                     }
 
                     Column(Modifier.weight(1.08f).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(Color(0xFF101923)).border(1.dp, Color(0xFF293B4B), RoundedCornerShape(18.dp)).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
@@ -275,6 +417,38 @@ private fun CockpitScreen(context: Context) {
 }
 
 @Composable
+private fun IconButtonSmall(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = CircleShape, color = Color(0xFF292D33), modifier = Modifier.size(32.dp)) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = description, tint = Amber, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+private fun readActiveMusicSession(context: Context): MusicSnapshot {
+    return try {
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
+        val component = ComponentName(context, MusicNotificationListener::class.java)
+        val controllers = manager.getActiveSessions(component)
+        val controller = controllers.firstOrNull { it.packageName == "com.google.android.apps.youtube.music" }
+            ?: controllers.firstOrNull()
+            ?: return MusicSnapshot()
+        val metadata = controller.metadata
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().ifBlank { "YouTube Music" }
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty()
+        val state = controller.playbackState?.state
+        val art = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        MusicSnapshot(title, artist.ifBlank { "Sanatçı bilgisi yok" }, controller,
+            state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING, art)
+    } catch (_: SecurityException) {
+        MusicSnapshot(artist = "Bildirim erişim izni gerekli")
+    } catch (_: Exception) {
+        MusicSnapshot()
+    }
+}
+
+@Composable
 private fun NavIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, onClick: (() -> Unit)? = null) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(onClick = { onClick?.invoke() }, enabled = onClick != null, shape = CircleShape, color = if (selected) Amber else Color.Transparent, modifier = Modifier.size(42.dp)) {
@@ -302,15 +476,61 @@ private fun normalizeTurkish(value: String): String = value.lowercase(Locale("tr
     .replace('ı', 'i').replace('ğ', 'g').replace('ü', 'u').replace('ş', 's').replace('ö', 'o').replace('ç', 'c')
     .replace(Regex("[^a-z0-9 ]"), " ").trim().replace(Regex("\\s+"), " ")
 
-private suspend fun getLastLocation(context: Context): Location? = withContext(Dispatchers.IO) {
+private suspend fun getFreshLocation(context: Context): Location? {
     val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    if (!fine && !coarse) return@withContext null
-    try {
-        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        val gps = if (fine) manager.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
-        gps ?: manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-    } catch (_: Exception) { null }
+    if (!fine && !coarse) return null
+
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    val providers = try {
+        manager.getProviders(true).filter { it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    val lastKnown = try {
+        providers.mapNotNull { provider ->
+            try { manager.getLastKnownLocation(provider) } catch (_: Exception) { null }
+        }.maxByOrNull { it.time }
+    } catch (_: Exception) {
+        null
+    }
+
+    if (providers.isEmpty()) return lastKnown
+
+    val fresh = withTimeoutOrNull(12_000L) {
+        suspendCancellableCoroutine<Location?> { continuation ->
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    if (continuation.isActive) continuation.resume(location)
+                    try { manager.removeUpdates(this) } catch (_: Exception) { }
+                }
+                @Deprecated("Deprecated in Android")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+
+            continuation.invokeOnCancellation {
+                try { manager.removeUpdates(listener) } catch (_: Exception) { }
+            }
+
+            var requested = false
+            for (provider in providers) {
+                try {
+                    manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    requested = true
+                } catch (_: SecurityException) {
+                    // Permission may have changed while the request was being made.
+                } catch (_: Exception) {
+                    // Try the other available provider.
+                }
+            }
+            if (!requested && continuation.isActive) continuation.resume(lastKnown)
+        }
+    }
+
+    return fresh ?: lastKnown
 }
 
 private suspend fun getWeather(latitude: Double, longitude: Double): Pair<String, String> = withContext(Dispatchers.IO) {

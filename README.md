@@ -29,3 +29,16 @@ Single-APK Android cockpit starter project for OPPO A60 (Android 16).
 - Minimum Android: 8.0 (API 26)
 - Target SDK: 35
 - Build: debug APK (not Play Store signed)
+
+
+## Update 0.1.1 (first maintenance pass)
+- Hides Android status and navigation bars while the cockpit is in the foreground; immersive mode is restored when the app regains focus.
+- Weather location lookup now requests a fresh GPS/network location for up to 12 seconds, then falls back to the most recent cached location.
+- Always-listening wake-word detection is not included in this update. Android microphone foreground-service restrictions and reliable wake-word recognition need a separate implementation and device test.
+
+## 0.2.0 – YouTube Music kokpit paneli
+- YouTube Music arama sayfası artık uygulamanın içindeki WebView alanında açılır; arama sonuçları uygulamadan çıkmadan görüntülenir.
+- Aktif YouTube Music medya oturumu algılanırsa şarkı adı, sanatçı, albüm kapağı ve önceki/oynat-duraklat/sonraki kontrolleri kokpitte gösterilir.
+- Bu medya kontrolleri için Android Ayarlarındaki **Bildirim erişimi** bölümünden Renault 19 Smart Cockpit'e izin verilmelidir.
+- Sesli aramada `OPPO MÜZİK Tarkan Kuzu Kuzu` biçimi arama sayfasını açıp sorguyu gönderir.
+- Not: YouTube Music'in genel katalog araması için herkese açık resmî bir API'si yoktur. Arama ekranı YouTube Music web arayüzünü kullanır. Oturum açma, oynatma ve medya oturumu davranışı OPPO A60 üzerinde gerçek cihaz testi gerektirir; medya düğmeleri yalnızca YouTube Music aktif medya oturumu sağladığında çalışır.
