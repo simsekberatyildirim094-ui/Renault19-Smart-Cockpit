@@ -21,6 +21,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -46,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -140,247 +144,278 @@ private fun CockpitTheme(content: @Composable () -> Unit) {
     )
 }
 
+
 @Composable
 private fun CockpitScreen(context: Context) {
     val scope = rememberCoroutineScope()
     var music by remember { mutableStateOf(MusicState()) }
-    var status by remember { mutableStateOf("Hazır") }
-    var weather by remember { mutableStateOf("--°") }
+    var status by remember { mutableStateOf("Bluetooth bağlantısı bekleniyor") }
+    var weather by remember { mutableStateOf("--°C") }
     var weatherIcon by remember { mutableStateOf("☁") }
     var location by remember { mutableStateOf<Location?>(null) }
     var locationPermissionGranted by remember { mutableStateOf(hasLocationPermission(context)) }
-    var searchText by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    var searchResults by remember { mutableStateOf<List<PlaceResult>>(emptyList()) }
-    var selectedPlace by remember { mutableStateOf<PlaceResult?>(null) }
-    var route by remember { mutableStateOf<RouteResult?>(null) }
-    var mapView by remember { mutableStateOf<MapView?>(null) }
-    var routeBusy by remember { mutableStateOf(false) }
+    var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
+    var welcome by remember { mutableStateOf("Aracın Bluetooth bağlantısı bekleniyor...") }
+    var greeted by remember { mutableStateOf(false) }
+    var voiceListening by remember { mutableStateOf(false) }
+    var waveformPhase by remember { mutableFloatStateOf(0f) }
+    val latestWeather by rememberUpdatedState(weather)
+    val latestNow by rememberUpdatedState(now)
 
     val locationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         locationPermissionGranted = result.values.any { it }
         if (locationPermissionGranted) {
-            scope.launch { refreshLocationAndWeather(context, { location = it }, { t, i -> weather = t; weatherIcon = i }, { status = it }) }
-        } else status = "Harita için konum izni gerekli"
+            scope.launch {
+                refreshLocationAndWeather(context, { location = it }, { t, i -> weather = t; weatherIcon = i }, { status = it })
+            }
+        } else status = "GPS ve hava durumu için konum izni gerekli"
     }
 
+    val tts = remember { android.speech.tts.TextToSpeech(context) {} }
     val voiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        voiceListening = false
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-        val normalized = normalizeTurkish(spoken)
-        if (normalized.startsWith("oppo rota")) {
-            val destination = spoken.replace(Regex("(?i)^oppo\\s+rota\\s*"), "").trim()
-            if (destination.isNotBlank()) {
-                searchText = destination
-                scope.launch { runPlaceSearch(destination, { searchResults = it }, { searching = it }, { status = it }) }
-            } else {
-                status = "Hedefi söyle: OPPO ROTA, ardından firma veya adres"
-            }
-        } else {
-            status = "Sesli hedef için OPPO ROTA ve hedef adını söyle"
+        val q = normalizeTurkish(spoken)
+        val answer = when {
+            q.contains("saat") -> "Saat ${now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}"
+            q.contains("hava") || q.contains("derece") -> "Şu an hava ${weather}"
+            q.contains("gun") || q.contains("tarih") -> "Bugün ${now.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("tr", "TR")))}"
+            else -> "Saat, hava durumu veya tarih hakkında soru sorabilirsin."
         }
+        status = answer
+        tts.language = Locale("tr", "TR")
+        tts.speak(answer, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "cockpit_answer")
     }
 
     LaunchedEffect(Unit) {
         while (true) {
+            now = java.time.LocalDateTime.now()
             music = readMusicState(context)
-            delay(1200)
+            delay(1000)
         }
     }
-
+    LaunchedEffect(music.playing) {
+        while (music.playing) {
+            waveformPhase += 0.16f
+            delay(80)
+        }
+    }
     LaunchedEffect(locationPermissionGranted) {
         if (locationPermissionGranted) {
-            refreshLocationAndWeather(context, { location = it }, { t, i -> weather = t; weatherIcon = i }, { status = it })
-        }
-    }
-
-    LaunchedEffect(mapView, location, searchResults, route, selectedPlace) {
-        val map = mapView ?: return@LaunchedEffect
-        drawMap(map, location, searchResults, route, selectedPlace)
-    }
-
-    fun searchNow(query: String = searchText) {
-        if (query.isBlank()) {
-            status = "Firma adı veya adres yaz"
-            return
-        }
-        scope.launch {
-            selectedPlace = null
-            route = null
-            runPlaceSearch(query, { searchResults = it }, { searching = it }, { status = it })
-        }
-    }
-
-    fun startRoute(place: PlaceResult) {
-        scope.launch {
-            selectedPlace = place
-            route = null
-            routeBusy = true
-            status = "Araç rotası hesaplanıyor..."
-            val origin = getFreshLocation(context)
-            if (origin == null) {
-                routeBusy = false
-                status = "Konum alınamadı. GPS ve konum iznini kontrol et."
-                return@launch
+            while (true) {
+                refreshLocationAndWeather(context, { location = it }, { t, i -> weather = t; weatherIcon = i }, { status = it })
+                delay(15000)
             }
-            location = origin
-            val result = getDrivingRoute(origin.latitude, origin.longitude, place.latitude, place.longitude)
-            routeBusy = false
-            if (result != null) {
-                route = result
-                status = "Rota hazır · ${formatDistance(result.distanceMeters)} · ${formatDuration(result.durationSeconds)}"
+        }
+    }
+
+    // Bluetooth start detection is intentionally debounced: the greeting waits until the connection
+    // remains available for 10 seconds, avoiding the ignition/starter reconnect burst.
+    val bluetoothPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) status = "Bluetooth bağlantısını algılamak için Bluetooth izni gerekli"
+    }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+    }
+    LaunchedEffect(Unit) {
+        var stableMillis = 0L
+        while (true) {
+            val connected = try {
+                val audio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                }
+            } catch (_: Exception) { false }
+            if (connected) {
+                stableMillis += 1500L
+                if (stableMillis >= 10_000L && !greeted) {
+                    greeted = true
+                    val hour = latestNow.hour
+                    val hello = when (hour) { in 5..11 -> "Günaydın"; in 12..17 -> "İyi günler"; else -> "İyi akşamlar" }
+                    val speech = "$hello Miraç. Bugün hava ${latestWeather}. Güzel yolculuklar!"
+                    welcome = "$hello Miraç! Bugün hava $latestWeather. Güzel yolculuklar!"
+                    tts.language = Locale("tr", "TR")
+                    tts.speak(speech, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "trip_welcome")
+                }
             } else {
-                status = "Rota bulunamadı. İnternet bağlantısını kontrol et."
+                stableMillis = 0L
+                greeted = false
             }
+            delay(1500)
         }
     }
 
-    Surface(Modifier.fillMaxSize(), color = Background) {
-        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val dateText = now.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy  •  EEEE", Locale("tr", "TR")))
+    val speed = location?.let { if (it.hasSpeed()) (it.speed * 3.6f).toInt() else 0 } ?: 0
+    val playingTitle = music.controller?.metadata?.description?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Şimdi çalıyor"
+    val playingArtist = music.controller?.metadata?.description?.subtitle?.toString().orEmpty()
+    val waveStrength = if (music.playing) 1f else 0.06f
+
+    Surface(Modifier.fillMaxSize(), color = Color.Black) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            // HEADER
+            Row(
+                Modifier.fillMaxWidth().weight(0.16f).clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Amber, RoundedCornerShape(12.dp)).background(Color(0xFF080808)).padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.renault_diamond),
+                    contentDescription = "Renault amblemi",
+                    modifier = Modifier.width(48.dp).fillMaxHeight(0.82f),
+                    contentScale = ContentScale.Fit
+                )
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("◆  RENAULT 19", color = Amber, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                    Text("SMART COCKPIT  ·  OPENSTREETMAP NAVİGASYON", color = Muted, fontSize = 9.sp, letterSpacing = 1.1.sp)
+                    Text("RENAULT 19", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                    Text("SMART COCKPIT", color = Amber, fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(weatherIcon, fontSize = 20.sp)
-                    Text(weather, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("●", color = Color(0xFF42C978), fontSize = 9.sp)
+                Text(weatherIcon, fontSize = 31.sp)
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(weather, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Text("Hava durumu", color = Color.LightGray, fontSize = 10.sp)
+                }
+                Spacer(Modifier.width(24.dp))
+                Text("ᛒ", color = Color(0xFF168BFF), fontSize = 31.sp, fontWeight = FontWeight.Bold)
+                Text("●", color = Color(0xFFFF9D18), fontSize = 18.sp)
+            }
+
+            // WELCOME STRIP
+            Row(
+                Modifier.fillMaxWidth().weight(0.25f).clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, Amber, RoundedCornerShape(14.dp)).background(Color(0xFF100A04)).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(0.19f), contentAlignment = Alignment.Center) {
+                    Text("🎙", fontSize = 48.sp, color = Amber)
+                }
+                Column(Modifier.weight(0.56f), verticalArrangement = Arrangement.Center) {
+                    Text(if (greeted) welcome.substringBefore("!").plus("!") else "Yolculuğa hazır mısın Miraç?", color = Amber, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(if (greeted) welcome.substringAfter("! ") else "Bluetooth bağlantısı sabitlenince 10 saniye sonra sesli karşılama yapılacak.", color = Color.White, fontSize = 15.sp, maxLines = 2)
+                }
+                Image(
+                    painter = painterResource(R.drawable.cockpit_car),
+                    contentDescription = "Renault 19 Europa",
+                    modifier = Modifier.weight(0.27f).fillMaxHeight(),
+                    contentScale = ContentScale.Fit
+                )
+            }
+
+            // MAIN INSTRUMENT CLUSTER
+            Row(Modifier.fillMaxWidth().weight(0.38f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InstrumentPanel(Modifier.weight(0.25f), "GPS HIZI") {
+                    Text(speed.toString(), color = Color.White, fontSize = 48.sp, fontWeight = FontWeight.Light)
+                    Text("km/sa", color = Color.White, fontSize = 17.sp)
+                    Text("◉  GPS Hızı", color = Amber, fontSize = 12.sp)
+                    if (!locationPermissionGranted) TextButton(onClick = { locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }) { Text("İZİN VER", color = Amber, fontSize = 9.sp) }
+                }
+                InstrumentPanel(Modifier.weight(0.50f), "") {
+                    Text(now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")), color = Amber, fontSize = 64.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                    Text(dateText, color = Color.White, fontSize = 15.sp)
+                }
+                InstrumentPanel(Modifier.weight(0.25f), "PUSULA") {
+                    Text("N", color = Color.White, fontSize = 14.sp)
+                    Text("➤", color = Amber, fontSize = 53.sp)
+                    Text("W          E", color = Color.White, fontSize = 13.sp)
+                    Text("S", color = Color.White, fontSize = 14.sp)
                 }
             }
 
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Minimal music control panel: no WebView, search field, artwork or phone UI.
-                Column(
-                    Modifier.weight(0.34f).fillMaxHeight().clip(RoundedCornerShape(16.dp))
-                        .background(Panel).border(1.dp, AmberDark, RoundedCornerShape(16.dp)).padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text("MÜZİK", color = Amber, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.5.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        when {
-                            !music.hasPermission -> "Kontrol izni bekleniyor"
-                            music.controller == null -> "YouTube Music'i başlat"
-                            music.playing -> "Çalıyor"
-                            else -> "Duraklatıldı"
-                        },
-                        color = Muted, fontSize = 10.sp
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        MusicButton(Icons.Default.SkipPrevious, "Önceki") { music.controller?.transportControls?.skipToPrevious() }
-                        MusicButton(if (music.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Oynat / duraklat", large = true) {
-                            val controls = music.controller?.transportControls
-                            if (music.playing) controls?.pause() else controls?.play()
-                        }
-                        MusicButton(Icons.Default.SkipNext, "Sonraki") { music.controller?.transportControls?.skipToNext() }
+            // Smooth waveform, deliberately not equalizer bars
+            Box(
+                Modifier.fillMaxWidth().weight(0.13f).clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, AmberDark, RoundedCornerShape(10.dp)).background(Color(0xFF080604)),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 3.dp)) {
+                    val mid = size.height / 2f
+                    val path = androidx.compose.ui.graphics.Path()
+                    val points = 180
+                    for (i in 0..points) {
+                        val x = size.width * i / points
+                        val envelope = (0.18f + 0.82f * kotlin.math.abs(kotlin.math.sin(i * 0.035f + waveformPhase * 0.35f)))
+                        val y = mid + kotlin.math.sin(i * 0.105f + waveformPhase) * size.height * 0.40f * envelope * waveStrength
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
-                    if (!music.hasPermission) {
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberDark, contentColor = Color.White)
-                        ) { Text("MÜZİK İZNİ", fontSize = 10.sp) }
+                    drawPath(path, color = Amber, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                    val mirror = androidx.compose.ui.graphics.Path()
+                    for (i in 0..points) {
+                        val x = size.width * i / points
+                        val envelope = (0.18f + 0.82f * kotlin.math.abs(kotlin.math.sin(i * 0.035f + waveformPhase * 0.35f)))
+                        val y = mid - kotlin.math.sin(i * 0.105f + waveformPhase) * size.height * 0.40f * envelope * waveStrength
+                        if (i == 0) mirror.moveTo(x, y) else mirror.lineTo(x, y)
                     }
-                }
-
-                Column(
-                    Modifier.weight(0.66f).fillMaxHeight().clip(RoundedCornerShape(16.dp))
-                        .background(Panel).border(1.dp, AmberDark, RoundedCornerShape(16.dp)).padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Default.Navigation, contentDescription = null, tint = Amber, modifier = Modifier.size(19.dp))
-                        Text("NAVİGASYON", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Spacer(Modifier.weight(1f))
-                        if (routeBusy || searching) CircularProgressIndicator(Modifier.size(16.dp), color = Amber, strokeWidth = 2.dp)
-                        IconButton(onClick = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "OPPO ROTA ve ardından firma veya adres söyle")
-                                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                            }
-                            try { voiceLauncher.launch(intent) } catch (_: Exception) { status = "Ses tanıma hizmeti bulunamadı" }
-                        }) { Icon(Icons.Default.Mic, contentDescription = "Sesli hedef", tint = Amber) }
-                        IconButton(onClick = {
-                            if (hasLocationPermission(context)) {
-                                scope.launch {
-                                    val fresh = getFreshLocation(context)
-                                    if (fresh != null) { location = fresh; mapView?.controller?.animateTo(GeoPoint(fresh.latitude, fresh.longitude)); status = "Konum güncellendi" }
-                                    else status = "Konum alınamadı"
-                                }
-                            } else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                        }) { Icon(Icons.Default.LocationOn, contentDescription = "Konumum", tint = Amber) }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        OutlinedTextField(
-                            value = searchText,
-                            onValueChange = { searchText = it },
-                            modifier = Modifier.weight(1f).height(54.dp),
-                            singleLine = true,
-                            placeholder = { Text("Firma adı veya adres ara", fontSize = 11.sp) },
-                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { searchNow() }),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Amber, unfocusedBorderColor = Color(0xFF454950),
-                                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                                cursorColor = Amber
-                            )
-                        )
-                        Button(onClick = { searchNow() }, colors = ButtonDefaults.buttonColors(containerColor = Amber, contentColor = Color.Black), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                            Icon(Icons.Default.Search, contentDescription = "Ara", modifier = Modifier.size(17.dp))
-                        }
-                    }
-
-                    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF202832))) {
-                        AndroidView(
-                            factory = { ctx ->
-                                MapView(ctx).apply {
-                                    setTileSource(TileSourceFactory.MAPNIK)
-                                    setMultiTouchControls(true)
-                                    controller.setZoom(13.5)
-                                    controller.setCenter(GeoPoint(37.8746, 32.4932)) // Konya fallback until GPS fix.
-                                    mapView = this
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                            update = { mapView = it }
-                        )
-                        Text("© OpenStreetMap contributors", color = Color(0xFF202020), fontSize = 8.sp,
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.White.copy(alpha = 0.78f), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 2.dp))
-                    }
-
-                    if (searchResults.isNotEmpty()) {
-                        LazyColumn(Modifier.heightIn(max = 92.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            items(searchResults) { place ->
-                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(Color(0xFF202329)).clickable { startRoute(place) }.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                                    Text(place.name, color = Amber, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text(place.address, color = Muted, fontSize = 9.sp, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                    route?.let { r ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${formatDistance(r.distanceMeters)}  ·  ${formatDuration(r.durationSeconds)}", color = Amber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Text(r.firstInstruction, color = Color.White, fontSize = 10.sp, maxLines = 1)
-                            }
-                            TextButton(onClick = { route = null; selectedPlace = null; searchResults = emptyList(); status = "Rota temizlendi" }) { Text("TEMİZLE", color = Muted, fontSize = 9.sp) }
-                        }
-                    }
+                    drawPath(mirror, color = Amber.copy(alpha = 0.55f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
                 }
             }
-            Text(status, color = Muted, fontSize = 10.sp, maxLines = 1)
+
+            // BOTTOM CONTROLS
+            Row(
+                Modifier.fillMaxWidth().weight(0.20f).clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, Amber, RoundedCornerShape(14.dp)).background(Color(0xFF0A0908)).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        voiceListening = true
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Saat, hava durumu veya tarih sor")
+                            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                        }
+                        try { voiceLauncher.launch(intent) } catch (_: Exception) { voiceListening = false; status = "Ses tanıma kullanılamıyor" }
+                    },
+                    color = Color(0xFF160D04), shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(0.25f).fillMaxHeight(0.82f).border(1.dp, AmberDark, RoundedCornerShape(12.dp))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(if (voiceListening) "🎙 Dinliyorum..." else "🎙  SANA SORAYIM", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Column(Modifier.weight(0.40f), verticalArrangement = Arrangement.Center) {
+                    Text("♫  $playingTitle", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(playingArtist.ifBlank { if (music.playing) "Müzik çalıyor" else "YouTube Music bekleniyor" }, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
+                    if (!music.hasPermission) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("MÜZİK İZNİ", color = Amber, fontSize = 9.sp) }
+                }
+                MusicButton(Icons.Default.SkipPrevious, "Önceki") { music.controller?.transportControls?.skipToPrevious() }
+                MusicButton(if (music.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Oynat / duraklat", large = true) {
+                    val controls = music.controller?.transportControls
+                    if (music.playing) controls?.pause() else controls?.play()
+                }
+                MusicButton(Icons.Default.SkipNext, "Sonraki") { music.controller?.transportControls?.skipToNext() }
+            }
         }
+    }
+}
+
+@Composable
+private fun InstrumentPanel(modifier: Modifier, title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxHeight().clip(RoundedCornerShape(18.dp))
+            .border(1.5.dp, Amber, RoundedCornerShape(18.dp))
+            .background(Color(0xFF080808)).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (title.isNotBlank()) Text(title, color = Amber, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        content()
     }
 }
 
