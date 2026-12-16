@@ -13,9 +13,11 @@ import android.media.session.PlaybackState
 import android.media.session.MediaSessionManager
 import android.os.Bundle
 import android.os.Looper
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.provider.Settings
-import android.speech.RecognizerIntent
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,7 +36,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -46,6 +47,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -54,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -107,7 +111,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        Configuration.getInstance().userAgentValue = "Renault19SmartCockpit/0.3 (Android)"
+        Configuration.getInstance().userAgentValue = "Renault19SmartCockpit/0.4 (Android)"
         hideSystemBars()
         setContent { CockpitTheme { CockpitScreen(this) } }
     }
@@ -157,7 +161,6 @@ private fun CockpitScreen(context: Context) {
     var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
     var welcome by remember { mutableStateOf("Aracın Bluetooth bağlantısı bekleniyor...") }
     var greeted by remember { mutableStateOf(false) }
-    var voiceListening by remember { mutableStateOf(false) }
     var waveformPhase by remember { mutableFloatStateOf(0f) }
     val latestWeather by rememberUpdatedState(weather)
     val latestNow by rememberUpdatedState(now)
@@ -174,23 +177,6 @@ private fun CockpitScreen(context: Context) {
     }
 
     val tts = remember { android.speech.tts.TextToSpeech(context) {} }
-    val voiceLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        voiceListening = false
-        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-        val q = normalizeTurkish(spoken)
-        val answer = when {
-            q.contains("saat") -> "Saat ${now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}"
-            q.contains("hava") || q.contains("derece") -> "Şu an hava ${weather}"
-            q.contains("gun") || q.contains("tarih") -> "Bugün ${now.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("tr", "TR")))}"
-            else -> "Saat, hava durumu veya tarih hakkında soru sorabilirsin."
-        }
-        status = answer
-        tts.language = Locale("tr", "TR")
-        tts.speak(answer, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "cockpit_answer")
-    }
-
     LaunchedEffect(Unit) {
         while (true) {
             now = java.time.LocalDateTime.now()
@@ -329,10 +315,7 @@ private fun CockpitScreen(context: Context) {
                     Text(dateText, color = Color.White, fontSize = 15.sp)
                 }
                 InstrumentPanel(Modifier.weight(0.25f), "PUSULA") {
-                    Text("N", color = Color.White, fontSize = 14.sp)
-                    Text("➤", color = Amber, fontSize = 53.sp)
-                    Text("W          E", color = Color.White, fontSize = 13.sp)
-                    Text("S", color = Color.White, fontSize = 14.sp)
+                    CompassView(Modifier.size(82.dp))
                 }
             }
 
@@ -364,44 +347,108 @@ private fun CockpitScreen(context: Context) {
                 }
             }
 
-            // BOTTOM CONTROLS
+            // LARGE, ROAD-FRIENDLY MUSIC CONTROLS
             Row(
-                Modifier.fillMaxWidth().weight(0.20f).clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, Amber, RoundedCornerShape(14.dp)).background(Color(0xFF0A0908)).padding(horizontal = 10.dp),
+                Modifier.fillMaxWidth().weight(0.25f).clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, Amber, RoundedCornerShape(14.dp)).background(Color(0xFF0A0908)).padding(horizontal = 10.dp, vertical = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    onClick = {
-                        voiceListening = true
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Saat, hava durumu veya tarih sor")
-                            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                        }
-                        try { voiceLauncher.launch(intent) } catch (_: Exception) { voiceListening = false; status = "Ses tanıma kullanılamıyor" }
-                    },
-                    color = Color(0xFF160D04), shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(0.25f).fillMaxHeight(0.82f).border(1.dp, AmberDark, RoundedCornerShape(12.dp))
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(if (voiceListening) "🎙 Dinliyorum..." else "🎙  SANA SORAYIM", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                    Text("♫  $playingTitle", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(playingArtist.ifBlank { if (music.playing) "Müzik çalıyor" else "YouTube Music bekleniyor" }, color = Color.LightGray, fontSize = 13.sp, maxLines = 1)
+                    if (!music.hasPermission) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) { Text("MÜZİK İZNİ VER", color = Amber, fontSize = 10.sp) }
                 }
-                Column(Modifier.weight(0.40f), verticalArrangement = Arrangement.Center) {
-                    Text("♫  $playingTitle", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(playingArtist.ifBlank { if (music.playing) "Müzik çalıyor" else "YouTube Music bekleniyor" }, color = Color.LightGray, fontSize = 12.sp, maxLines = 1)
-                    if (!music.hasPermission) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("MÜZİK İZNİ", color = Amber, fontSize = 9.sp) }
-                }
-                MusicButton(Icons.Default.SkipPrevious, "Önceki") { music.controller?.transportControls?.skipToPrevious() }
-                MusicButton(if (music.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Oynat / duraklat", large = true) {
+                MusicButton(Icons.Default.SkipPrevious, "Önceki parça") { music.controller?.transportControls?.skipToPrevious() }
+                MusicButton(if (music.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Oynat veya duraklat", large = true) {
                     val controls = music.controller?.transportControls
                     if (music.playing) controls?.pause() else controls?.play()
                 }
-                MusicButton(Icons.Default.SkipNext, "Sonraki") { music.controller?.transportControls?.skipToNext() }
+                MusicButton(Icons.Default.SkipNext, "Sonraki parça") { music.controller?.transportControls?.skipToNext() }
             }
         }
+    }
+}
+
+@Composable
+private fun CompassView(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var heading by remember { mutableFloatStateOf(0f) }
+    var dialRotation by remember { mutableFloatStateOf(0f) }
+    val animatedHeading by animateFloatAsState(targetValue = -dialRotation, animationSpec = tween(durationMillis = 140), label = "compass-heading")
+
+    DisposableEffect(context) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val orientationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ORIENTATION)
+        val listener = object : SensorEventListener {
+            private val rotationMatrix = FloatArray(9)
+            private val displayMatrix = FloatArray(9)
+            private val orientation = FloatArray(3)
+            override fun onSensorChanged(event: SensorEvent) {
+                val azimuth = when (event.sensor.type) {
+                    Sensor.TYPE_ROTATION_VECTOR -> {
+                        SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                        @Suppress("DEPRECATION")
+                        val displayRotation = (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.rotation
+                        val axes = when (displayRotation) {
+                            android.view.Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                            android.view.Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                            android.view.Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                            else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                        }
+                        SensorManager.remapCoordinateSystem(rotationMatrix, axes.first, axes.second, displayMatrix)
+                        SensorManager.getOrientation(displayMatrix, orientation)
+                        Math.toDegrees(orientation[0].toDouble()).toFloat()
+                    }
+                    Sensor.TYPE_ORIENTATION -> event.values[0]
+                    else -> return
+                }
+                val nextHeading = ((azimuth % 360f) + 360f) % 360f
+                val shortestTurn = ((nextHeading - heading + 540f) % 360f) - 180f
+                dialRotation += shortestTurn
+                heading = nextHeading
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        val selected = rotationSensor ?: orientationSensor
+        selected?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+        onDispose { sensorManager.unregisterListener(listener) }
+    }
+
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize().rotate(animatedHeading).clip(CircleShape)
+                .background(Color(0xFF101317)).border(2.dp, Amber, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.fillMaxSize().padding(7.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val radius = size.minDimension / 2f
+                for (i in 0 until 36) {
+                    val angle = Math.toRadians((i * 10 - 90).toDouble())
+                    val major = i % 9 == 0
+                    val inner = radius * if (major) 0.72f else 0.82f
+                    val outer = radius * 0.94f
+                    drawLine(
+                        color = if (major) Amber else Color(0xFF777D85),
+                        start = androidx.compose.ui.geometry.Offset(cx + kotlin.math.cos(angle).toFloat() * inner, cy + kotlin.math.sin(angle).toFloat() * inner),
+                        end = androidx.compose.ui.geometry.Offset(cx + kotlin.math.cos(angle).toFloat() * outer, cy + kotlin.math.sin(angle).toFloat() * outer),
+                        strokeWidth = if (major) 2.4.dp.toPx() else 1.dp.toPx()
+                    )
+                }
+            }
+            Column(Modifier.align(Alignment.TopCenter).padding(top = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("N", color = Color(0xFFFF654F), fontSize = 13.sp, fontWeight = FontWeight.Black)
+            }
+            Text("E", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
+            Text("S", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp))
+            Text("W", color = Color.White, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterStart).padding(start = 7.dp))
+            Box(Modifier.size(12.dp).clip(CircleShape).background(Amber).border(2.dp, Color.Black, CircleShape))
+        }
+        Text("${heading.toInt()}°", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.Center))
     }
 }
 
@@ -421,9 +468,9 @@ private fun InstrumentPanel(modifier: Modifier, title: String, content: @Composa
 
 @Composable
 private fun MusicButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, large: Boolean = false, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = if (large) Amber else Color(0xFF292D33), modifier = Modifier.size(if (large) 54.dp else 42.dp)) {
+    Surface(onClick = onClick, shape = CircleShape, color = if (large) Amber else Color(0xFF292D33), modifier = Modifier.size(if (large) 68.dp else 60.dp)) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = if (large) Color.Black else Amber, modifier = Modifier.size(if (large) 29.dp else 22.dp))
+            Icon(icon, contentDescription = label, tint = if (large) Color.Black else Amber, modifier = Modifier.size(if (large) 36.dp else 30.dp))
         }
     }
 }
@@ -565,7 +612,7 @@ private fun httpGet(address: String): String {
         connectTimeout = 12000
         readTimeout = 15000
         requestMethod = "GET"
-        setRequestProperty("User-Agent", "Renault19SmartCockpit/0.3 (Android personal navigation app)")
+        setRequestProperty("User-Agent", "Renault19SmartCockpit/0.4 (Android personal navigation app)")
         setRequestProperty("Accept", "application/json")
     }
     return try {

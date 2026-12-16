@@ -12,7 +12,7 @@ android {
         applicationId = "com.renault19.smartcockpit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
+        versionCode = 6
         versionName = "0.4.0"
     }
 
@@ -27,6 +27,13 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Configure a private signing key before distributing a release APK.
+        }
     }
 }
 
