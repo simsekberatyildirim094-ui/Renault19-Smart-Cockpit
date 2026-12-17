@@ -1,32 +1,55 @@
-# Renault 19 Smart Cockpit 0.4.0
+# Renault 19 Smart Cockpit — v0.4.0 source
 
-Android landscape cockpit app for OPPO A60 (Android 16).
+Android landscape cockpit app for the OP60 device. This repository contains one standalone Android app module (`app`). It does **not** require installing a companion/Bridge app on the Samsung Galaxy A27.
 
-## Included in 0.4.0
-- New Renault 19 Smart Cockpit adaptive launcher icon.
-- Removed the nonessential “SANA SORAYIM” voice-question button and its speech-recognition flow.
-- Enlarged previous, play/pause and next music controls for easier touch use.
-- Added a live circular compass using the device rotation-vector sensor (with orientation-sensor fallback). The compass dial rotates as the phone heading changes.
-- Retains OpenStreetMap map, Turkish place/address search, OSRM route display, GPS speed, weather and YouTube Music media-session controls.
+## Current source features
 
-## Map services and limitations
-This personal-use build uses public OpenStreetMap ecosystem endpoints:
-- Map tiles: OpenStreetMap standard tile service.
-- Search/geocoding: Nominatim public endpoint (use sparingly; no autocomplete or rapid repeated searches).
-- Routing: OSRM public demo endpoint.
+- Landscape, immersive cockpit screen.
+- GPS-based speed display.
+- Device-sensor compass.
+- Current weather from Open-Meteo.
+- OpenStreetMap map display, Turkish place/address search via Nominatim, and route drawing via OSRM.
+- YouTube Music media-session controls (previous, play/pause, next) after granting Android Notification Access.
+- Bluetooth audio-output detection and Turkish spoken welcome after a stable connection.
+- Renault 19 launcher icon and vehicle artwork.
 
-These public community endpoints are best-effort and do not provide a commercial uptime guarantee. Attribution to OpenStreetMap contributors is shown on the map. Do not bulk-download tiles or repeatedly query search.
+## Build on GitHub
 
-The route feature draws the calculated driving route and shows distance, ETA and the first maneuver. It is not a full live turn-by-turn navigation engine: no live traffic, automatic rerouting, lane guidance or continuous spoken maneuver sequence is included.
+1. Create a GitHub repository.
+2. Extract this ZIP and upload **the contents of this folder** to the repository root (the `.github` folder must remain at the root).
+3. Commit to the `main` branch.
+4. Open the repository's **Actions** tab. The `Android APK Build` workflow will run automatically. It can also be started with **Run workflow**.
+5. Open the completed workflow run and download the `Renault19-Smart-Cockpit-0.4.0-debug` artifact. Extract the downloaded artifact ZIP to get `app-debug.apk`.
 
-## Build
-The GitHub Actions workflow builds a debug APK at `app/build/outputs/apk/debug/app-debug.apk`. A release variant is also defined, but it must be signed with a private signing key before distribution. Never commit a private keystore or its password to the repository.
+The workflow uses Java 17, Android SDK 35 and Gradle 8.9. A local Gradle wrapper is not included; GitHub Actions installs the matching Gradle version for the build.
 
-## Music permission
-The app needs Android's special Notification Access permission to read the active YouTube Music media session. Grant it from the app's `MÜZİK İZNİ VER` control. YouTube Music must be installed and have an active playback session.
+## Android Studio build
 
-## Location
-Grant precise or approximate location permission and enable device location. Search can work without location, but a route requires a current starting location.
+Open this project folder in Android Studio. Allow Gradle sync, using Gradle 8.9 and JDK 17. If Android Studio asks for an SDK, install Android SDK Platform 35 and Build Tools 35.0.0. Then run **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
 
-## Compass
-The compass uses the phone's magnetic/orientation sensors. Accuracy depends on the device sensors and calibration; keep the phone away from strong magnets and recalibrate if the heading drifts.
+## First-run permissions and setup
+
+- Grant precise or approximate location permission and enable device location for GPS speed, weather and routing.
+- Grant **Notification Access** from the app's `MÜZİK İZNİ VER` control to read YouTube Music media-session information and control playback.
+- Pair the phone with the tablet over Bluetooth and use Bluetooth audio output for connection detection and the welcome feature.
+- Compass accuracy depends on the device's sensors and calibration.
+
+## Network services and limitations
+
+This personal-use build uses public community services:
+- OpenStreetMap standard map tiles.
+- Nominatim for place/address search.
+- OSRM public demo server for route calculation.
+- Open-Meteo for weather.
+
+These endpoints are best-effort and have no commercial uptime guarantee. Respect their usage policies; do not bulk-download tiles or send rapid repeated searches.
+
+The route feature draws a calculated route and displays distance, ETA and a first maneuver. It is **not** full live turn-by-turn navigation: live traffic, automatic rerouting, lane guidance and continuous spoken maneuver guidance are not included.
+
+## Important project status
+
+This ZIP is the existing v0.4.0 source baseline. The newly approved black/amber dashboard concept (sporty speed digits with speed-based color transitions, angular music buttons, animated vertical equalizer bars and the refined final layout) has **not yet been implemented in this source**. It is intentionally not presented as completed functionality. The compass redesign and several automatic ignition/power behaviors also remain future work and require device-level testing.
+
+## Signing and security
+
+GitHub Actions currently creates a **debug APK** for testing. A distributable release APK needs a private signing key. Never commit a keystore, signing password, API secret or personal credential to this repository.
