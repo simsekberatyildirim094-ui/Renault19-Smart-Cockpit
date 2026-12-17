@@ -1,52 +1,60 @@
-# Renault 19 Smart Cockpit — v1.0.0
+# Renault 19 Smart Cockpit — v1.0.0-reference-design source
 
-OP60 için yatay ekranda çalışan, tek uygulamalı Renault 19 Smart Cockpit projesi. Samsung Galaxy A27'ye yardımcı/Bridge uygulaması kurulması gerekmez.
+Android landscape cockpit app for the OP60 device. This repository contains one standalone Android app module (`app`). It does **not** require installing a companion/Bridge app on the Samsung Galaxy A27.
 
-## v1.0.0 arayüzü
+## Current source features
 
-- Siyah / koyu antrasit zemin ve amber ana renk.
-- GPS hız rakamlarında hızla birlikte yumuşak amber → turuncu → koyu kırmızı renk geçişi. Renk değişimi yalnızca rakamlardadır; gösterge halkası amber kalır.
-- Sportif, kesik köşeli panel tasarımı.
-- Teknik pusula görünümü ve derece göstergesi.
-- Dikey, sürekli hareket eden ekolayzır çubukları. Bu animasyon gerçek ses genliğini ölçmez; görsel animasyondur.
-- Kesik köşeli önceki / oynat-duraklat / sonraki parça düğmeleri.
-- Amber saat ve tarih, hava durumu ve Bluetooth bağlantı durumu.
-- Kısa Renault amblemli açılış ekranı.
+- Landscape, immersive cockpit screen.
+- GPS-based speed display.
+- Device-sensor compass.
+- Current weather from Open-Meteo.
+- OpenStreetMap map display, Turkish place/address search via Nominatim, and route drawing via OSRM.
+- YouTube Music media-session controls (previous, play/pause, next) after granting Android Notification Access.
+- Bluetooth audio-output detection and Turkish spoken welcome after a stable connection.
+- Renault 19 launcher icon and vehicle artwork.
 
-## Korunan işlevler
+## Build on GitHub
 
-- GPS tabanlı hız bilgisi.
-- Cihaz sensörlerinden pusula yönü.
-- Open-Meteo üzerinden hava durumu.
-- YouTube Music medya oturumu üzerinden önceki, oynat/duraklat ve sonraki kontrolleri (Android Bildirim Erişimi izni gerekir).
-- Bluetooth ses çıkışı algılama ve bağlantı sabit kaldığında Türkçe sesli karşılama.
-- Mevcut OSM / Nominatim / OSRM arama ve rota yardımcı kodları.
+1. Create a GitHub repository.
+2. Extract this ZIP and upload **the contents of this folder** to the repository root (the `.github` folder must remain at the root).
+3. Commit to the `main` branch.
+4. Open the repository's **Actions** tab. The `Android APK Build` workflow will run automatically. It can also be started with **Run workflow**.
+5. Open the completed workflow run and download the `Renault19-Smart-Cockpit-1.0.0-reference-design-debug` artifact. Extract the downloaded artifact ZIP to get `app-debug.apk`.
 
-## GitHub Actions ile APK oluşturma
+The workflow uses Java 17, Android SDK 35 and Gradle 8.9. A local Gradle wrapper is not included; GitHub Actions installs the matching Gradle version for the build.
 
-1. ZIP'i açın ve içindeki `Renault19-Smart-Cockpit-main` klasörünün **içeriğini** GitHub repository ana dizinine yükleyin.
-2. `.github/workflows/main.yml` klasör yapısı bozulmadan repository kökünde kalmalıdır.
-3. `main` dalına commit/push yapın.
-4. GitHub > Actions bölümünde `Android APK Build` işleminin tamamlanmasını bekleyin.
-5. Başarılı çalışmanın Artifacts bölümünden `Renault19-Smart-Cockpit-1.0.0-debug` paketini indirin.
-6. İnen artifact ZIP'ini açın; içindeki `app-debug.apk` dosyasını OP60'a kurun.
+## Android Studio build
 
-İş akışı Java 17, Android SDK 35 ve Gradle 8.9 kullanır. Projede yerel Gradle wrapper bulunmaz; GitHub Actions Gradle 8.9'u kurar.
+Open this project folder in Android Studio. Allow Gradle sync, using Gradle 8.9 and JDK 17. If Android Studio asks for an SDK, install Android SDK Platform 35 and Build Tools 35.0.0. Then run **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
 
-## İlk kurulum
+## First-run permissions and setup
 
-- GPS hız, hava durumu ve konum tabanlı özellikler için konum iznini verin ve cihaz konumunu açın.
-- Müzik kontrolü için uygulamadaki `MÜZİK İZNİ VER` bağlantısından Android Bildirim Erişimi iznini etkinleştirin.
-- Telefonu OP60 ile Bluetooth üzerinden eşleştirin. Ses çıkışı Bluetooth üzerinden bağlandığında bağlantı algılanır ve karşılama sistemi devreye girer.
-- Pusula doğruluğu OP60 sensörlerine ve kalibrasyona bağlıdır.
+- Grant precise or approximate location permission and enable device location for GPS speed, weather and routing.
+- Grant **Notification Access** from the app's `MÜZİK İZNİ VER` control to read YouTube Music media-session information and control playback.
+- Pair the phone with the tablet over Bluetooth and use Bluetooth audio output for connection detection and the welcome feature.
+- Compass accuracy depends on the device's sensors and calibration.
 
-## Bilinen sınırlar
+## Network services and limitations
 
-- Bu sürüm uygulamayı açılışta kısa bir Renault amblem ekranıyla başlatır. Tablet tamamen kapalıyken kontağın uygulama tarafından açılması mümkün değildir; bunun için OP60'ın güç devresi / araç beslemesi ve cihazın üretici özellikleri ayrıca çözülmelidir.
-- Bluetooth bağlantısının kesilmesi uygulamanın kapanmasını veya tabletin uykuya geçmesini otomatik olarak sağlamaz. Android arka plan ve güç yönetimi kısıtları nedeniyle bu özellik cihaz üzerinde ayrıca geliştirme ve test gerektirir.
-- Rota yardımcıları canlı trafik, otomatik yeniden rota, şerit yönlendirmesi veya sürekli sesli manevra talimatı sunan tam bir navigasyon değildir.
-- Hava durumu ve harita servisleri internet bağlantısına ve üçüncü taraf servislerin erişilebilirliğine bağlıdır.
+This personal-use build uses public community services:
+- OpenStreetMap standard map tiles.
+- Nominatim for place/address search.
+- OSRM public demo server for route calculation.
+- Open-Meteo for weather.
 
-## Güvenlik ve imzalama
+These endpoints are best-effort and have no commercial uptime guarantee. Respect their usage policies; do not bulk-download tiles or send rapid repeated searches.
 
-GitHub Actions test için **debug APK** üretir. Genel dağıtım için özel imzalı release APK gerekir. Keystore, imza parolası veya kişisel erişim anahtarlarını repository'ye yüklemeyin.
+The route feature draws a calculated route and displays distance, ETA and a first maneuver. It is **not** full live turn-by-turn navigation: live traffic, automatic rerouting, lane guidance and continuous spoken maneuver guidance are not included.
+
+## Important project status
+
+This ZIP is the existing v1.0.0-reference-design source baseline. The newly approved black/amber dashboard concept (sporty speed digits with speed-based color transitions, angular music buttons, animated vertical equalizer bars and the refined final layout) has **not yet been implemented in this source**. It is intentionally not presented as completed functionality. The compass redesign and several automatic ignition/power behaviors also remain future work and require device-level testing.
+
+## Signing and security
+
+GitHub Actions currently creates a **debug APK** for testing. A distributable release APK needs a private signing key. Never commit a keystore, signing password, API secret or personal credential to this repository.
+
+
+## 1.0.0 Reference cockpit layout
+
+The main cockpit screen has been rearranged to follow the user-approved reference image: centered Renault speedometer, compass at upper-left, weather at upper-right, music artwork and animated vertical equalizer at lower-left, Bluetooth status at lower-right, and the greeting panel centered along the lower edge. GPS, music-session, compass, weather, and greeting logic are retained from the supplied project.
