@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,11 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
@@ -159,15 +157,15 @@ private fun CockpitScreen(context: Context) {
     val scope = rememberCoroutineScope()
     var music by remember { mutableStateOf(MusicState()) }
     var status by remember { mutableStateOf("Bluetooth bağlantısı bekleniyor") }
+    var bluetoothConnected by remember { mutableStateOf(false) }
     var weather by remember { mutableStateOf("--°C") }
     var weatherIcon by remember { mutableStateOf("☁") }
     var location by remember { mutableStateOf<Location?>(null) }
     var locationPermissionGranted by remember { mutableStateOf(hasLocationPermission(context)) }
     var now by remember { mutableStateOf(java.time.LocalDateTime.now()) }
-    var welcome by remember { mutableStateOf("Telefon bağlantısı bekleniyor...") }
+    var welcome by remember { mutableStateOf("Aracın Bluetooth bağlantısı bekleniyor...") }
     var greeted by remember { mutableStateOf(false) }
     var waveformPhase by remember { mutableFloatStateOf(0f) }
-    var bluetoothConnected by remember { mutableStateOf(false) }
     val latestWeather by rememberUpdatedState(weather)
     val latestNow by rememberUpdatedState(now)
 
@@ -190,10 +188,10 @@ private fun CockpitScreen(context: Context) {
             delay(1000)
         }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            waveformPhase += 0.12f
-            delay(65)
+    LaunchedEffect(music.playing) {
+        while (music.playing) {
+            waveformPhase += 0.16f
+            delay(80)
         }
     }
     LaunchedEffect(locationPermissionGranted) {
@@ -205,6 +203,8 @@ private fun CockpitScreen(context: Context) {
         }
     }
 
+    // Bluetooth start detection is intentionally debounced: the greeting waits until the connection
+    // remains available for 10 seconds, avoiding the ignition/starter reconnect burst.
     val bluetoothPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -213,7 +213,9 @@ private fun CockpitScreen(context: Context) {
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-        ) bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        ) {
+            bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
     }
     LaunchedEffect(Unit) {
         var stableMillis = 0L
@@ -222,7 +224,7 @@ private fun CockpitScreen(context: Context) {
                 val audio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                 audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
                     it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                        it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                 }
             } catch (_: Exception) { false }
             bluetoothConnected = connected
@@ -233,186 +235,184 @@ private fun CockpitScreen(context: Context) {
                     val hour = latestNow.hour
                     val hello = when (hour) { in 5..11 -> "Günaydın"; in 12..17 -> "İyi günler"; else -> "İyi akşamlar" }
                     val speech = "$hello Miraç. Bugün hava ${latestWeather}. Güzel yolculuklar!"
-                    welcome = "$hello Miraç,\nHava $latestWeather, güzel yolculuklar."
+                    welcome = "$hello Miraç! Bugün hava $latestWeather. Güzel yolculuklar!"
                     tts.language = Locale("tr", "TR")
                     tts.speak(speech, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "trip_welcome")
                 }
             } else {
                 stableMillis = 0L
                 greeted = false
-                welcome = "Telefon bağlantısı bekleniyor..."
             }
             delay(1500)
         }
     }
 
-    val dateText = now.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy   EEEE", Locale("tr", "TR")))
+    val dateText = now.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy  EEEE", Locale("tr", "TR")))
     val timeText = now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale("tr", "TR")))
     val speed = location?.let { if (it.hasSpeed()) (it.speed * 3.6f).toInt() else 0 } ?: 0
     val playingTitle = music.controller?.metadata?.description?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Şimdi Çalıyor"
     val playingArtist = music.controller?.metadata?.description?.subtitle?.toString().orEmpty()
-    val albumBitmap = remember(music.controller?.metadata) {
-        try {
-            music.controller?.metadata?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART)
-                ?: music.controller?.metadata?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
-        } catch (_: Exception) { null }
+    val albumArt = music.controller?.metadata?.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART)
+    val speedColor = when {
+        speed >= 110 -> Color(0xFFFF4B20)
+        speed >= 70 -> Color(0xFFFF7A18)
+        else -> Amber
     }
 
-    Surface(Modifier.fillMaxSize(), color = Color(0xFF020304)) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val compact = maxHeight < 430.dp
+    Surface(Modifier.fillMaxSize(), color = Color.Black) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+            val compact = maxHeight < 500.dp
+            // Road perspective is a background layer, not a separate card.
+            RoadPerspective(Modifier.fillMaxSize())
+            AmbientAmberRails(Modifier.fillMaxSize())
             Column(
-                Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 7.dp)
+                Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Reference image header: clock left, date right, open center space for the gauge.
-                Row(
-                    Modifier.fillMaxWidth().weight(0.105f),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("◷", color = Amber, fontSize = if (compact) 22.sp else 27.sp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(timeText, color = Color.White, fontSize = if (compact) 19.sp else 27.sp, letterSpacing = 1.sp)
+                // TOP STRIP: clock at left, date at right, matching the approved reference.
+                Row(Modifier.fillMaxWidth().weight(0.13f), verticalAlignment = Alignment.CenterVertically) {
+                    Text("◷", color = Amber, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(10.dp))
+                    Text(timeText, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.weight(1f))
-                    Text("▦", color = Amber, fontSize = if (compact) 21.sp else 26.sp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(dateText, color = Color.White, fontSize = if (compact) 14.sp else 21.sp)
-                    Spacer(Modifier.width(28.dp))
+                    Text("▦", color = Amber, fontSize = 19.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(dateText, color = Color.White, fontSize = 16.sp, maxLines = 1)
+                    Spacer(Modifier.width(36.dp))
                 }
 
-                // Main instrument stage. Compass / speedometer / weather share one visual plane.
-                Box(Modifier.fillMaxWidth().weight(0.565f)) {
-                    RoadPerspective(Modifier.fillMaxSize())
-                    Row(
-                        Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            Modifier.weight(0.265f).fillMaxHeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            CompassView(Modifier.size(if (compact) 112.dp else 174.dp))
-                        }
-                        Box(Modifier.weight(0.47f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                            SpeedometerView(speed = speed, phase = waveformPhase, compact = compact)
-                        }
-                        Column(
-                            Modifier.weight(0.265f).fillMaxHeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(weatherIcon, fontSize = if (compact) 43.sp else 66.sp)
-                            Text(weather, color = Color.White, fontSize = if (compact) 27.sp else 40.sp, fontWeight = FontWeight.Medium)
-                            Text("Parçalı Bulutlu", color = Color.LightGray, fontSize = if (compact) 12.sp else 18.sp)
-                            if (!locationPermissionGranted) {
-                                TextButton(onClick = {
-                                    locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                                }) { Text("KONUM İZNİ", color = Amber, fontSize = 10.sp) }
-                            }
-                        }
+                // MAIN DASHBOARD: compass / dominant central speedometer / weather.
+                Row(Modifier.fillMaxWidth().weight(0.53f), verticalAlignment = Alignment.CenterVertically) {
+                    CockpitPanel(Modifier.weight(0.27f).fillMaxHeight(), corner = 28.dp) {
+                        CompassView(Modifier.fillMaxWidth(0.78f).aspectRatio(1f))
+                    }
+                    Box(Modifier.weight(0.46f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        SpeedometerView(speed = speed, accent = speedColor, modifier = Modifier.fillMaxSize())
+                    }
+                    CockpitPanel(Modifier.weight(0.27f).fillMaxHeight(), corner = 28.dp) {
+                        Text(weatherIcon, color = Amber, fontSize = if (compact) 34.sp else 46.sp)
+                        Text(weather, color = Color.White, fontSize = if (compact) 23.sp else 30.sp, fontWeight = FontWeight.Bold)
+                        Text("Parçalı Bulutlu", color = Color.LightGray, fontSize = 13.sp)
                     }
                 }
 
-                // Lower cockpit: music left, spoken welcome center, Bluetooth and cabin indicators right.
-                Row(
-                    Modifier.fillMaxWidth().weight(0.315f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(0.43f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(if (compact) 70.dp else 112.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, AmberDark, RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF17110B)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (albumBitmap != null) {
-                                    Image(albumBitmap.asImageBitmap(), contentDescription = "Albüm kapağı", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                } else {
-                                    Text("♫", color = Amber, fontSize = if (compact) 32.sp else 52.sp)
+                // LOWER DASHBOARD: music left, Bluetooth right; center road remains visible.
+                Row(Modifier.fillMaxWidth().weight(0.27f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CockpitPanel(Modifier.weight(0.38f).fillMaxHeight(), corner = 18.dp, alignStart = true) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (albumArt != null) {
+                                Image(bitmap = albumArt.asImageBitmap(), contentDescription = "Albüm kapağı", modifier = Modifier.size(if (compact) 52.dp else 72.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                            } else {
+                                Box(Modifier.size(if (compact) 52.dp else 72.dp).clip(RoundedCornerShape(8.dp)).background(Panel).border(1.dp, AmberDark, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                                    Text("♫", color = Amber, fontSize = 34.sp)
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                                Text("♫  Şimdi Çalıyor", color = Amber, fontSize = if (compact) 13.sp else 19.sp, fontWeight = FontWeight.Bold)
-                                Text(playingTitle, color = Color.White, fontSize = if (compact) 15.sp else 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                Text(playingArtist.ifBlank { if (music.playing) "Müzik çalıyor" else "YouTube Music bekleniyor" }, color = Color.LightGray, fontSize = if (compact) 12.sp else 17.sp, maxLines = 1)
-                                if (!music.hasPermission) {
-                                    TextButton(
-                                        onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                                        contentPadding = PaddingValues(0.dp)
-                                    ) { Text("MÜZİK İZNİ VER", color = Amber, fontSize = 10.sp) }
-                                }
+                                Text("♫  Şimdi Çalıyor", color = Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(playingTitle, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(playingArtist.ifBlank { if (music.playing) "Müzik çalıyor" else "YouTube Music bekleniyor" }, color = Color.LightGray, fontSize = 13.sp, maxLines = 1)
                             }
                         }
-                        EqualizerBars(Modifier.fillMaxWidth().height(if (compact) 25.dp else 43.dp), phase = waveformPhase)
-                        Row(
-                            Modifier.fillMaxWidth().height(if (compact) 43.dp else 57.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MusicButton(Icons.Default.SkipPrevious, "Önceki parça", large = false) { music.controller?.transportControls?.skipToPrevious() }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.Bottom) {
+                            repeat(25) { i ->
+                                val h = (10 + ((i * 17 + waveformPhase.toInt() * 3) % 25)).dp
+                                Box(Modifier.weight(1f).height(h).clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)).background(Amber.copy(alpha = if (music.playing) 0.95f else 0.38f)))
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            MusicButton(Icons.Default.SkipPrevious, "Önceki parça") { music.controller?.transportControls?.skipToPrevious() }
                             MusicButton(if (music.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Oynat veya duraklat", large = true) {
                                 val controls = music.controller?.transportControls
                                 if (music.playing) controls?.pause() else controls?.play()
                             }
-                            MusicButton(Icons.Default.SkipNext, "Sonraki parça", large = false) { music.controller?.transportControls?.skipToNext() }
+                            MusicButton(Icons.Default.SkipNext, "Sonraki parça") { music.controller?.transportControls?.skipToNext() }
+                            if (!music.hasPermission) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) { Text("MÜZİK İZNİ", color = Amber, fontSize = 9.sp) }
                         }
                     }
-
-                    Column(
-                        Modifier.weight(0.31f).fillMaxHeight()
-                            .border(1.dp, AmberDark, RoundedCornerShape(18.dp))
-                            .background(Color(0xCC080706), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text("◇", color = Amber, fontSize = if (compact) 22.sp else 31.sp)
-                        Text(
-                            if (greeted) welcome else "Bluetooth bağlandığında\nsesli karşılama yapılacak",
-                            color = Color.White,
-                            fontSize = if (compact) 12.sp else 17.sp,
-                            textAlign = TextAlign.Center,
-                            lineHeight = if (compact) 15.sp else 22.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Column(
-                        Modifier.weight(0.26f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().weight(1f)
-                                .border(1.dp, AmberDark, RoundedCornerShape(16.dp))
-                                .background(Color(0xCC080706), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("ᛒ", color = Amber, fontSize = if (compact) 30.sp else 44.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(9.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(if (bluetoothConnected) "Bağlı" else "Bekleniyor", color = if (bluetoothConnected) Color(0xFF45D483) else Color.LightGray, fontSize = if (compact) 14.sp else 20.sp, fontWeight = FontWeight.Bold)
-                                Text(if (bluetoothConnected) "Telefon ses bağlantısı" else "Telefon bağlantısı", color = Color.White, fontSize = if (compact) 10.sp else 14.sp, maxLines = 1)
+                    Spacer(Modifier.weight(0.24f))
+                    CockpitPanel(Modifier.weight(0.25f).fillMaxHeight(), corner = 18.dp, alignStart = true) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("ᛒ", color = Color(0xFF168BFF), fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(if (bluetoothConnected) "Bağlı" else "Bekleniyor", color = if (bluetoothConnected) Color(0xFF5BD8FF) else Color.LightGray, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(if (bluetoothConnected) "Galaxy A27" else "Telefon bağlantısı", color = Color.White, fontSize = 14.sp)
                             }
-                            Text(if (bluetoothConnected) "▮▮▮" else "▯▯▯", color = if (bluetoothConnected) Color(0xFF45D483) else Muted, fontSize = if (compact) 12.sp else 17.sp)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().weight(0.72f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            Text("♨  22.0 °C", color = Color.White, fontSize = if (compact) 12.sp else 19.sp)
-                            Box(Modifier.width(1.dp).height(30.dp).background(AmberDark))
-                            Text("✣  1", color = Color.White, fontSize = if (compact) 12.sp else 19.sp)
+                            Spacer(Modifier.weight(1f))
+                            Text(if (bluetoothConnected) "▮▮▮" else "▯▯▯", color = if (bluetoothConnected) Color(0xFF20C66B) else Color.DarkGray, fontSize = 16.sp)
                         }
                     }
                 }
+
+                // BOTTOM STRIP: greeting centered, cabin readouts on the right.
+                Row(Modifier.fillMaxWidth().weight(0.16f).clip(RoundedCornerShape(18.dp)).border(1.dp, Amber, RoundedCornerShape(18.dp)).background(Color(0xFF080808).copy(alpha = 0.96f)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("◇", color = Amber, fontSize = 27.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (greeted) welcome else "Günaydın Miraç,", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(if (greeted) "Güzel yolculuklar!" else "Hava $weather, güzel yolculuklar.", color = Color.White, fontSize = 14.sp, maxLines = 1)
+                    }
+                    Text("♨  22.0 °C", color = Color.White, fontSize = 16.sp)
+                    Spacer(Modifier.width(20.dp))
+                    Box(Modifier.width(1.dp).height(30.dp).background(AmberDark))
+                    Spacer(Modifier.width(20.dp))
+                    Text("✣  1", color = Color.White, fontSize = 16.sp)
+                }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun CockpitPanel(
+    modifier: Modifier,
+    corner: androidx.compose.ui.unit.Dp = 20.dp,
+    alignStart: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier.clip(RoundedCornerShape(corner))
+            .border(1.dp, Amber.copy(alpha = 0.82f), RoundedCornerShape(corner))
+            .background(Color(0xDD050505))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = if (alignStart) Alignment.Start else Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+        content = content
+    )
+}
+
+@Composable
+private fun SpeedometerView(speed: Int, accent: Color, modifier: Modifier = Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = size.minDimension * 0.027f
+            val diameter = size.minDimension * 0.92f
+            val left = (size.width - diameter) / 2f
+            val top = size.height * 0.03f
+            drawArc(Color(0xFF5A3510), 180f, 180f, false,
+                androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(diameter, diameter),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke * 1.7f))
+            drawArc(accent, 180f, 180f, false,
+                androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(diameter, diameter),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            for (i in 0..48) {
+                val angle = Math.toRadians((180 + i * 180.0 / 48.0))
+                val outer = diameter / 2f
+                val inner = outer - if (i % 4 == 0) stroke * 3.2f else stroke * 1.6f
+                val cx = size.width / 2f
+                val cy = top + diameter / 2f
+                drawLine(accent.copy(alpha = if (i % 4 == 0) 0.95f else 0.45f),
+                    androidx.compose.ui.geometry.Offset(cx + kotlin.math.cos(angle).toFloat() * inner, cy + kotlin.math.sin(angle).toFloat() * inner),
+                    androidx.compose.ui.geometry.Offset(cx + kotlin.math.cos(angle).toFloat() * outer, cy + kotlin.math.sin(angle).toFloat() * outer),
+                    strokeWidth = if (i % 4 == 0) stroke * 0.75f else stroke * 0.35f)
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.padding(top = 24.dp)) {
+            Image(painter = painterResource(R.drawable.renault_diamond), contentDescription = "Renault", modifier = Modifier.height(42.dp).width(36.dp), contentScale = ContentScale.Fit)
+            Text(speed.toString(), color = Color.White, fontSize = 76.sp, fontWeight = FontWeight.Black, letterSpacing = (-3).sp)
+            Text("km/h", color = Color.LightGray, fontSize = 19.sp)
         }
     }
 }
@@ -420,98 +420,34 @@ private fun CockpitScreen(context: Context) {
 @Composable
 private fun RoadPerspective(modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val horizon = h * 0.72f
+        val w = size.width; val h = size.height
+        val horizon = h * 0.66f
         val center = w * 0.5f
-        val road = Path().apply {
-            moveTo(center - w * 0.055f, horizon)
-            lineTo(center + w * 0.055f, horizon)
-            lineTo(center + w * 0.34f, h)
-            lineTo(center - w * 0.34f, h)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFFFF9A18).copy(alpha = 0.18f), Color(0xFFB85B08).copy(alpha = 0.06f), Color.Transparent),
+                center = androidx.compose.ui.geometry.Offset(center, h * 0.68f),
+                radius = w * 0.34f
+            ),
+            radius = w * 0.34f,
+            center = androidx.compose.ui.geometry.Offset(center, h * 0.68f)
+        )
+        val road = androidx.compose.ui.graphics.Path().apply {
+            moveTo(center - w * 0.018f, horizon)
+            lineTo(center - w * 0.30f, h)
+            lineTo(center + w * 0.30f, h)
+            lineTo(center + w * 0.018f, horizon)
             close()
         }
-        drawPath(road, Color(0xFF08090B))
-        val glow = Color(0xFFFFA51F)
-        drawLine(glow.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(center - w * 0.055f, horizon), androidx.compose.ui.geometry.Offset(center - w * 0.34f, h), 2.dp.toPx())
-        drawLine(glow.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(center + w * 0.055f, horizon), androidx.compose.ui.geometry.Offset(center + w * 0.34f, h), 2.dp.toPx())
-        drawLine(glow, androidx.compose.ui.geometry.Offset(center, horizon + 5.dp.toPx()), androidx.compose.ui.geometry.Offset(center, h), 3.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(18.dp.toPx(), 18.dp.toPx())))
-        val topLine = Path().apply {
-            moveTo(0f, h * 0.13f); lineTo(w * 0.22f, h * 0.13f); lineTo(w * 0.36f, h * 0.13f)
-            moveTo(w * 0.64f, h * 0.13f); lineTo(w * 0.78f, h * 0.13f); lineTo(w, h * 0.13f)
-        }
-        drawPath(topLine, glow.copy(alpha = 0.72f), style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
-        drawLine(Color(0xFF5B3512).copy(alpha = 0.55f), androidx.compose.ui.geometry.Offset(0f, h * 0.9f), androidx.compose.ui.geometry.Offset(w, h * 0.9f), 1.dp.toPx())
-    }
-}
-
-@Composable
-private fun SpeedometerView(speed: Int, phase: Float, compact: Boolean) {
-    val speedColor = when {
-        speed >= 110 -> Color(0xFFFF4D24)
-        speed >= 70 -> Color(0xFFFF821D)
-        else -> Color(0xFFFFB52E)
-    }
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxWidth(0.98f).fillMaxHeight(0.98f)) {
-            val cx = size.width / 2f
-            val cy = size.height * 0.79f
-            val radius = minOf(size.width * 0.47f, size.height * 0.78f)
-            drawArc(Color(0xFF4A2C13), 190f, 160f, false,
-                androidx.compose.ui.geometry.Offset(cx - radius, cy - radius),
-                androidx.compose.ui.geometry.Size(radius * 2, radius * 2),
-                style = Stroke(width = 15.dp.toPx(), cap = StrokeCap.Round))
-            drawArc(speedColor, 190f, 160f, false,
-                androidx.compose.ui.geometry.Offset(cx - radius, cy - radius),
-                androidx.compose.ui.geometry.Size(radius * 2, radius * 2),
-                style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
-            for (i in 0..40) {
-                val angle = Math.toRadians((190 + i * 4).toDouble())
-                val inner = radius * if (i % 5 == 0) 0.80f else 0.88f
-                val outer = radius * 0.96f
-                val start = androidx.compose.ui.geometry.Offset(cx + kotlin.math.cos(angle).toFloat() * inner, cy + kotlin.math.sin(angle).toFloat() * inner)
-                val finish = androidx.compose.ui.geometry.Offset(cx + kotlin.math.cos(angle).toFloat() * outer, cy + kotlin.math.sin(angle).toFloat() * outer)
-                drawLine(if (i < speed.coerceIn(0, 160) / 4) speedColor else Color(0xFF5A5147), start, finish, if (i % 5 == 0) 3.dp.toPx() else 1.dp.toPx())
-            }
-            val shimmer = 0.35f + 0.25f * kotlin.math.abs(kotlin.math.sin(phase))
-            drawArc(speedColor.copy(alpha = shimmer), 190f, 160f, false,
-                androidx.compose.ui.geometry.Offset(cx - radius - 4.dp.toPx(), cy - radius - 4.dp.toPx()),
-                androidx.compose.ui.geometry.Size((radius + 4.dp.toPx()) * 2, (radius + 4.dp.toPx()) * 2),
-                style = Stroke(width = 2.dp.toPx()))
-        }
-        Column(
-            Modifier.align(Alignment.Center).offset(y = if (compact) 12.dp else 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painter = painterResource(R.drawable.renault_diamond),
-                contentDescription = "Renault amblemi",
-                modifier = Modifier.size(if (compact) 27.dp else 49.dp),
-                contentScale = ContentScale.Fit
-            )
-            Text(speed.toString(), color = Color.White, fontSize = if (compact) 66.sp else 100.sp, fontWeight = FontWeight.Black, letterSpacing = (-4).sp)
-            Text("km/h", color = Color.LightGray, fontSize = if (compact) 17.sp else 25.sp)
-        }
-    }
-}
-
-@Composable
-private fun EqualizerBars(modifier: Modifier = Modifier, phase: Float) {
-    Canvas(modifier) {
-        val bars = 38
-        val gap = size.width * 0.009f
-        val barWidth = (size.width - gap * (bars - 1)) / bars
-        for (i in 0 until bars) {
-            val wave = kotlin.math.abs(kotlin.math.sin(phase + i * 0.53f))
-            val secondary = kotlin.math.abs(kotlin.math.sin(phase * 0.62f + i * 0.19f))
-            val height = size.height * (0.20f + 0.78f * (0.55f * wave + 0.45f * secondary))
-            val x = i * (barWidth + gap)
-            drawRoundRect(
-                color = Amber.copy(alpha = 0.55f + 0.4f * wave),
-                topLeft = androidx.compose.ui.geometry.Offset(x, size.height - height),
-                size = androidx.compose.ui.geometry.Size(barWidth, height),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
-            )
+        drawPath(road, Color(0xFF090806).copy(alpha = 0.76f))
+        drawLine(Amber.copy(alpha = 0.65f), androidx.compose.ui.geometry.Offset(center, horizon), androidx.compose.ui.geometry.Offset(center, h), 2.dp.toPx())
+        drawLine(Amber.copy(alpha = 0.75f), androidx.compose.ui.geometry.Offset(center - w * 0.018f, horizon), androidx.compose.ui.geometry.Offset(center - w * 0.30f, h), 1.4.dp.toPx())
+        drawLine(Amber.copy(alpha = 0.75f), androidx.compose.ui.geometry.Offset(center + w * 0.018f, horizon), androidx.compose.ui.geometry.Offset(center + w * 0.30f, h), 1.4.dp.toPx())
+        for (i in 0..5) {
+            val y = horizon + (h - horizon) * (i / 6f)
+            val half = w * (0.008f + i * 0.012f)
+            val dash = h * (0.012f + i * 0.008f)
+            drawLine(Amber.copy(alpha = 0.78f), androidx.compose.ui.geometry.Offset(center, y), androidx.compose.ui.geometry.Offset(center, y + dash), (1.2f + i * 0.45f).dp.toPx())
         }
     }
 }
@@ -614,16 +550,76 @@ private fun InstrumentPanel(modifier: Modifier, title: String, content: @Composa
 
 @Composable
 private fun MusicButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, large: Boolean = false, onClick: () -> Unit) {
-    val buttonSize = if (large) 58.dp else 50.dp
-    Box(
-        Modifier.size(width = buttonSize * 1.18f, height = buttonSize)
-            .clip(androidx.compose.ui.graphics.RectangleShape)
-            .background(if (large) Amber else Color(0xFF111216), androidx.compose.ui.graphics.RectangleShape)
-            .border(1.5.dp, Amber, androidx.compose.ui.graphics.RectangleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    val shape = CutCornerShape(topStart = 15.dp, topEnd = 5.dp, bottomEnd = 15.dp, bottomStart = 5.dp)
+    Surface(
+        onClick = onClick,
+        shape = shape,
+        color = Color.Transparent,
+        modifier = Modifier
+            .width(if (large) 76.dp else 66.dp)
+            .height(if (large) 52.dp else 46.dp)
+            .border(if (large) 2.dp else 1.4.dp, Amber.copy(alpha = if (large) 1f else 0.86f), shape)
     ) {
-        Icon(icon, contentDescription = label, tint = if (large) Color.Black else Amber, modifier = Modifier.size(if (large) 34.dp else 28.dp))
+        Box(
+            Modifier.background(
+                Brush.verticalGradient(
+                    if (large) listOf(Color(0xFFFFC04A), Color(0xFFE87908), Color(0xFF8E3D00))
+                    else listOf(Color(0xFF241608), Color(0xFF080706), Color(0xFF1A1007))
+                )
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = label, tint = if (large) Color.Black else Amber, modifier = Modifier.size(if (large) 34.dp else 29.dp))
+        }
+    }
+}
+
+@Composable
+private fun AmbientAmberRails(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val center = w * 0.5f
+        val glow = Brush.horizontalGradient(
+            0f to Color.Transparent,
+            0.18f to Color(0xFFB96A12).copy(alpha = 0.10f),
+            0.38f to Color(0xFFFF9D19).copy(alpha = 0.38f),
+            0.5f to Color(0xFFFFC04A).copy(alpha = 0.95f),
+            0.62f to Color(0xFFFF9D19).copy(alpha = 0.38f),
+            0.82f to Color(0xFFB96A12).copy(alpha = 0.10f),
+            1f to Color.Transparent
+        )
+        // Upper technical rail: twin rays converge into a bright center point.
+        val upper = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.025f, h * 0.205f)
+            lineTo(w * 0.12f, h * 0.17f)
+            lineTo(w * 0.36f, h * 0.17f)
+            lineTo(center, h * 0.115f)
+            lineTo(w * 0.64f, h * 0.17f)
+            lineTo(w * 0.88f, h * 0.17f)
+            lineTo(w * 0.975f, h * 0.205f)
+        }
+        drawPath(upper, Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFFFFA21A).copy(alpha=.55f), Color(0xFFFFD27A), Color(0xFFFFA21A).copy(alpha=.55f), Color.Transparent)), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 8.dp.toPx()))
+        drawPath(upper, glow, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
+        // Lower rail frames the media controls and welcome strip, brightest at center.
+        val lower = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.025f, h * 0.91f)
+            lineTo(w * 0.13f, h * 0.94f)
+            lineTo(w * 0.39f, h * 0.94f)
+            lineTo(center, h * 0.875f)
+            lineTo(w * 0.61f, h * 0.94f)
+            lineTo(w * 0.87f, h * 0.94f)
+            lineTo(w * 0.975f, h * 0.91f)
+        }
+        drawPath(lower, Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFFFF9A16).copy(alpha=.52f), Color(0xFFFFD27A), Color(0xFFFF9A16).copy(alpha=.52f), Color.Transparent)), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 9.dp.toPx()))
+        drawPath(lower, glow, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.8.dp.toPx()))
+        // Amber wallpaper streaks at the outer corners.
+        drawLine(Color(0xFFFFA21A).copy(alpha=.34f), androidx.compose.ui.geometry.Offset(w*.015f,h*.04f), androidx.compose.ui.geometry.Offset(w*.12f,h*.16f), 2.dp.toPx())
+        drawLine(Color(0xFFFFA21A).copy(alpha=.30f), androidx.compose.ui.geometry.Offset(w*.985f,h*.04f), androidx.compose.ui.geometry.Offset(w*.88f,h*.16f), 2.dp.toPx())
+        drawLine(Color(0xFFFFB13B).copy(alpha=.22f), androidx.compose.ui.geometry.Offset(w*.02f,h*.78f), androidx.compose.ui.geometry.Offset(w*.12f,h*.90f), 1.5.dp.toPx())
+        drawLine(Color(0xFFFFB13B).copy(alpha=.22f), androidx.compose.ui.geometry.Offset(w*.98f,h*.78f), androidx.compose.ui.geometry.Offset(w*.88f,h*.90f), 1.5.dp.toPx())
+        // Center flare, deliberately restrained so text remains readable.
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFB12B).copy(alpha=.26f), Color.Transparent), center = androidx.compose.ui.geometry.Offset(center, h*.90f), radius = w*.17f), radius = w*.17f, center = androidx.compose.ui.geometry.Offset(center, h*.90f))
     }
 }
 
