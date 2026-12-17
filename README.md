@@ -1,25 +1,18 @@
-# Renault 19 Smart Cockpit 1.0.2
+# Renault 19 Smart Cockpit 1.0.3 – 72 Reference Layout
 
-Android landscape cockpit app for the OP60 tablet. This package combines the reference-layout update with the amber lighting and futuristic media-control refinements.
+This is the consolidated Android Studio project based on the supplied v0.4.0 source tree.
 
-## 1.0.2 visual updates
-- Central, enlarged Renault speedometer with amber segmented arc.
-- Compass panel on the upper left and weather panel on the upper right.
-- Perspective road layer beneath the speedometer.
-- Amber angular light rails above and below the dashboard, with a brighter center flare and subtle corner light streaks.
-- Futuristic cut-corner media buttons; the play/pause button is larger and brighter.
-- Album artwork, track title and artist in the lower-left music panel.
-- Bluetooth status panel at lower right and greeting strip along the bottom.
-- Existing GPS speed, compass sensor, weather refresh, Bluetooth audio detection, media-session controls and Turkish spoken greeting code retained.
+## UI changes in this package
+- Large central Renault speedometer with amber segmented arc and live GPS speed.
+- Left compass and right weather zones.
+- Central road perspective with amber ambient glow and upper/lower converging light rails.
+- Music metadata/album-art area and animated amber equalizer.
+- Angular cut-corner music controls.
+- Bluetooth status panel and centered spoken greeting area.
+- Existing location, weather, compass sensor, media-session and text-to-speech logic retained in the source.
 
 ## Build
-GitHub Actions builds a debug APK at `app/build/outputs/apk/debug/app-debug.apk` after a push to `main` or a manual workflow run. The uploaded artifact is named `Renault19-Smart-Cockpit-APK`.
+Open this folder in Android Studio or push its contents to the root of a GitHub repository with the included GitHub Actions workflow. The workflow builds `assembleDebug` and uploads the debug APK.
 
-## Permissions and services
-- Location permission and device location are required for GPS speed and weather.
-- Notification Access is required for YouTube Music track information and media controls.
-- Bluetooth Connect permission is requested on Android 12 and newer.
-- Public OpenStreetMap/Nominatim/OSRM services are best-effort; route display is not full turn-by-turn navigation.
-
-## Notes
-This is a source package, not a prebuilt APK. Build and test it on GitHub Actions and then install the resulting APK on the OP60. The Compose UI changes have been source-checked, but an Android SDK build and device test have not been run in this environment.
+## Important
+This package has not been compiled or tested on the OP60 tablet in this environment. The visual layout is an implementation pass toward the supplied 72 km/h reference; device-side comparison and tuning may still be needed.
